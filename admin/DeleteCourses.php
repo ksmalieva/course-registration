@@ -1,51 +1,49 @@
 <?php
 session_start();
 
-// Check if user is logged in and is admin
-if (!isset($_SESSION['sess_username'])) {
-    header('Location: ../index.php');
-    exit();
-}
-
-if ($_SESSION['sess_role'] !== 'administrator') {
-    header('Location: ../user/welcome.php');
-    exit();
-}
-
-require_once dirname(__DIR__) . '/config.php';
-
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json');
-    
+
+    if (!isset($_SESSION['sess_username']) || $_SESSION['sess_role'] !== 'administrator') {
+        echo json_encode(['success' => false, 'message' => 'Unauthorized. Please log in again.']);
+        exit();
+    }
+
+    require_once dirname(__DIR__) . '/config.php';
+
     $conn = getConnection();
-    $c_id = $_POST['c_id'];
+    if (!$conn) {
+        echo json_encode(['success' => false, 'message' => 'Database connection failed.']);
+        exit();
+    }
+
+    $c_id = isset($_POST['c_id']) ? mysqli_real_escape_string($conn, $_POST['c_id']) : '';
     $term_id = 1; // Current term
     
     // Start transaction
-    $conn->begin_transaction();
-    
+    if (!$conn->begin_transaction()) {
+        echo json_encode(['success' => false, 'message' => 'Unable to start database transaction.']);
+        exit();
+    }
+
     try {
-        // Delete from user_courses_enrolled first (foreign key)
-        mysqli_query($conn, "DELETE FROM user_courses_enrolled WHERE c_id = '$c_id' AND term_id = '$term_id'");
-        
-        // Delete from user_cart
-        mysqli_query($conn, "DELETE FROM user_cart WHERE c_id = '$c_id'");
-        
-        // Delete from pre_req
-        mysqli_query($conn, "DELETE FROM pre_req WHERE c_id = '$c_id'");
-        
-        // Delete from course_term_assignment
-        mysqli_query($conn, "DELETE FROM course_term_assignment WHERE c_id = '$c_id' AND term_id = '$term_id'");
-        
-        // Delete from course_details (main table)
-        $result = mysqli_query($conn, "DELETE FROM course_details WHERE c_id = '$c_id'");
-        
-        if($result) {
-            $conn->commit();
-            echo json_encode(['success' => true, 'message' => 'Course deleted from database']);
-        } else {
-            throw new Exception("Failed to delete course");
+        $queries = [
+            "DELETE FROM user_courses_enrolled WHERE c_id = '$c_id' AND term_id = '$term_id'",
+            "DELETE FROM user_cart WHERE c_id = '$c_id'",
+            "DELETE FROM pre_req WHERE c_id = '$c_id'",
+            "DELETE FROM course_term_assignment WHERE c_id = '$c_id' AND term_id = '$term_id'",
+            "DELETE FROM course_details WHERE c_id = '$c_id'"
+        ];
+
+        foreach ($queries as $query) {
+            $result = mysqli_query($conn, $query);
+            if ($result === false) {
+                throw new Exception(mysqli_error($conn));
+            }
         }
+
+        $conn->commit();
+        echo json_encode(['success' => true, 'message' => 'Course deleted from database']);
     } catch (Exception $e) {
         $conn->rollback();
         echo json_encode(['success' => false, 'message' => 'Error: ' . $e->getMessage()]);
